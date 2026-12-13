@@ -33,6 +33,7 @@ import qrcode from 'qrcode-terminal';
 import { matchesAllowedSender, matchesAllowedUser, matchesInboundWhatsAppGroup, parseAllowedUsers } from './allowlist.js';
 import { createOutboundIdTracker } from './outbound_ids.js';
 import { classifyOwnerMessageGate } from './owner_message_gate.js';
+import { createSendGate, DEFAULT_POLICY_PATH } from './send_gate.js';
 import {
   addMentions,
   buildPollPayload,
@@ -851,6 +852,14 @@ app.use((req, res, next) => {
   next();
 });
 
+// Send gate (kh9010 fork): per-caller token -> allowed chats. Policy outside the checkout; see send_gate.js.
+const sendGate = createSendGate({
+  policyPath: process.env.WHATSAPP_SEND_GATE || DEFAULT_POLICY_PATH,
+  sessionDir: SESSION_DIR,
+  log: (line) => { try { writeJsonLine(line); } catch {} },
+});
+app.use(sendGate.middleware);
+
 // Poll for new messages (long-poll style)
 app.get('/messages', (req, res) => {
   const msgs = messageQueue.splice(0, messageQueue.length).concat(deliveryQueue.splice(0, deliveryQueue.length));
@@ -1172,6 +1181,7 @@ app.get('/health', (req, res) => {
     // path.resolve, not realpath: the adapter compares against os.path.abspath, which keeps symlinks.
     session: path.resolve(SESSION_DIR),
     capabilities: { outboundMentions: true },
+    ...sendGate.describe(req.headers.authorization),
   });
 });
 

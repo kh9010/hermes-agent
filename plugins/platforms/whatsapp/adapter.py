@@ -74,6 +74,21 @@ def _session_dir(extra) -> Path:
         "session_path", get_hermes_dir("platforms/whatsapp/session", "whatsapp/session"))))))
 
 
+_SEND_TOKEN_DEFAULT = "~/.config/wa-send-gate/hermes.token"
+
+
+def _bridge_auth_headers() -> Dict[str, str]:
+    """kh9010 fork: the bridge's send gate (scripts/whatsapp-bridge/send_gate.js) knows callers by token.
+    ``HERMES_WHATSAPP_SEND_TOKEN_FILE`` lets another caller of ``hermes send`` present its own token; no file = no header
+    (a bridge without a policy file lets that through)."""
+    path = os.environ.get("HERMES_WHATSAPP_SEND_TOKEN_FILE") or os.path.expanduser(_SEND_TOKEN_DEFAULT)
+    try:
+        token = Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _windows_listener_pids(port: int) -> list:
     """PIDs in LISTENING state on ``port`` via netstat (Windows)."""
     from hermes_cli._subprocess_compat import windows_hide_flags
@@ -480,7 +495,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
     async def _probe_bridge_health(self) -> tuple[bool, Any]:
         """GET /health with a fresh session → ``(http_200, json)``; unparseable 200 body → ``(True, None)``; connection errors and timeouts propagate."""
         import aiohttp
-        async with aiohttp.ClientSession() as session, session.get(self._bridge_url("health"), timeout=aiohttp.ClientTimeout(total=2)) as resp:
+        async with aiohttp.ClientSession(headers=_bridge_auth_headers()) as session, session.get(self._bridge_url("health"), timeout=aiohttp.ClientTimeout(total=2)) as resp:
             if resp.status != 200:
                 return False, None
             try:
@@ -532,7 +547,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
     def _attach_to_bridge(self, managed_process) -> None:
         import aiohttp
         self._bridge_process = managed_process
-        self._http_session = aiohttp.ClientSession()
+        self._http_session = aiohttp.ClientSession(headers=_bridge_auth_headers())
         self._poll_task = asyncio.create_task(self._poll_messages())
 
     async def _reuse_running_bridge(self, bridge_path: Path) -> bool:
@@ -1288,7 +1303,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
             return payload
 
         last_message_id = None
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(headers=_bridge_auth_headers()) as session:
             # Whose bridge holds the port is checked before anything is posted: on a shared port another profile's
             # bridge would deliver from that profile's WhatsApp account. A bridge without ``session`` predates the field.
             async with session.get(
