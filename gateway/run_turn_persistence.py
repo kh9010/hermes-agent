@@ -600,6 +600,8 @@ class GatewayTurnPersistenceMixin:
     ):
         """``_hmwa_deliver_turn_response``, then, for a usage-window refusal, the limit offer: the limit
         sentence is the reply, and the button follows it once it lands."""
+        if self._room_mutes_gateway_notice(source, agent_result):
+            return None
         delivered = await self._hmwa_deliver_turn_response(
             event, source, session_entry, session_key, run_generation,
             agent_result, agent_messages, response, footer_line, intentional_silence,

@@ -634,7 +634,8 @@ class GatewayBusySessionMixin:
             message = t("gateway.busy.drain_queued", action=self._status_action_gerund())
         else:
             message = t("gateway.busy.drain_rejected", action=self._status_action_gerund())
-        await self._send_busy_reply(event, adapter, message)
+        if not self._room_mutes_gateway_notice(event.source):
+            await self._send_busy_reply(event, adapter, message)
 
     # Bare-word approval replies → (verb, args) for the synthesized slash command. English words
     # (and the thumbs) always match; ``approval.inputs.*`` adds the active language's synonyms.
@@ -924,6 +925,8 @@ class GatewayBusySessionMixin:
         return message
 
     async def _send_busy_ack_reply(self, event: MessageEvent, adapter, message: str) -> None:
+        if self._room_mutes_gateway_notice(event.source):
+            return
         try:
             await self._send_busy_reply(event, adapter, message)
         except Exception as e:

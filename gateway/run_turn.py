@@ -324,7 +324,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             )
 
         except Exception as e:
-            return await self._hmwa_agent_error_reply(e, event, source, session_entry, session_key, prepared)
+            _error_reply = await self._hmwa_agent_error_reply(e, event, source, session_entry, session_key, prepared)
+            return None if self._room_mutes_gateway_notice(source) else _error_reply
         finally:
             # Restore session context variables to their pre-handler state
             self._clear_session_env(_session_env_tokens)
@@ -1647,6 +1648,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         await self._record_room_silence_decision(
             session_key, _delivery_result, _silent,
             display_kind=turn_ctx.persist_user_display_kind, reply_expected=turn_ctx.reply_expected)
+        if first_response and self._room_mutes_gateway_notice(turn_ctx.source, _delivery_result):
+            first_response = ""
         # Failed turns deliver their text but never their attachments (completed-turn parity).
         _deliver_media = not _delivery_result.get("failed")
         if first_response:
@@ -1768,6 +1771,19 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 # A drained human turn re-pins its channel inputs; make them durable like a first turn.
                 await self._persist_prompt_pins(next_session_key, session_id)
             next_message_type = getattr(pending_event, "message_type", None)
+            # Tools read the sender, message id and quoted own-message from session vars bound once per
+            # inbound turn; rebind them or this follow-up runs as the previous message. The vars are
+            # not nestable: the outer turn's finally clears them (_handle_message_with_agent).
+            from gateway.session import SessionContext
+            from gateway.session_context import bind_reply_to_own_id
+            try:
+                self._set_session_env(SessionContext(
+                    source=next_source, connected_platforms=[], home_channels={},
+                    session_key=next_session_key or "", session_id=session_id or ""))
+                bind_reply_to_own_id(pending_event)
+            except Exception:  # never lose the queued message over its identity vars
+                logger.warning("Queued follow-up for %s kept the previous session vars", session_key or "?",
+                               exc_info=True)
         else:
             # Event-less interrupt/steer follow-ups continue the effective prompt
             # of the turn they are recursively following.

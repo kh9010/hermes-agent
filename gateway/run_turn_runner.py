@@ -1433,6 +1433,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             final_response = _sanitize_gateway_final_response(ctx.source.platform, final_response)
             if not final_response:
                 final_response = t("gateway.shared.warn_passthrough", error=result["error"]) if result.get("error") else ""
+            common = {**common, "gateway_notice": True}  # this reply is the gateway's, not the agent's
             # NOTE: deliberately omits agent_persisted/response_reused (and last_reasoning outside a local
             # viewer's turn); the caller defaults agent_persisted differently when the key is absent.
             if local_sinks is not None:
