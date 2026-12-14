@@ -258,7 +258,8 @@ class WhatsAppBehaviorMixin(OwnAccessPolicyMixin):
             return False
         # Group messages: check mention / free-response settings
         if chat_id in self._whatsapp_free_response_chats() or not self._whatsapp_require_mention():
-            return True
+            # Free response admits what people say, not what they tap: a reaction starts no turn.
+            return data.get("mediaType") != "reaction"
         return (
             str(data.get("body") or "").strip().startswith("/")
             or self._message_is_reply_to_bot(data)

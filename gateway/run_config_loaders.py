@@ -115,6 +115,24 @@ class GatewayConfigLoadersMixin:
             display_kind, reply_expected, allow_silence=self._room_allow_silence(source),
             agent_result=agent_result)
 
+    def _room_mutes_gateway_notice(self, source: SessionSource, agent_result: Optional[dict] = None) -> bool:
+        """A group that suppresses warnings gets no gateway text at all (the rule base.py's
+        ``_divert_group_turn_error`` applies to a raised turn): no failed or textless-turn reply, busy
+        or drain ack, or voice-transcript echo. DMs keep them. With ``agent_result``, true only when
+        the turn's reply is such a notice. Read in the serving profile: busy callbacks run outside it."""
+        if agent_result is not None and not (isinstance(agent_result, dict) and any(
+                agent_result.get(k) for k in ("failed", "partial", "gateway_notice"))):
+            return False
+        if getattr(source, "chat_type", "dm") not in {"group", "channel"}:
+            return False
+        from gateway.warning_notifications import warning_notifications_enabled
+        try:
+            with self._profile_scope_for_source(source):
+                return not warning_notifications_enabled(source.platform, chat_id=source.chat_id)
+        except Exception:
+            logger.warning("Room warning policy lookup failed for %s; keeping the notice", source.chat_id, exc_info=True)
+            return False
+
     def _room_allow_silence(self, source: SessionSource) -> Optional[bool]:
         """Resolve the room policy in the serving profile, never the launch snapshot for a route."""
         from gateway.config import GatewayConfig
