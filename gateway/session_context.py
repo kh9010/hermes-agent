@@ -54,6 +54,12 @@ _SESSION_ASYNC_DELIVERY = ContextVar("HERMES_SESSION_ASYNC_DELIVERY", default=_U
 # or child-process export: a bound id alone cannot authorize detached delivery.
 _SESSION_HISTORY_DELIVERY = ContextVar("HERMES_SESSION_HISTORY_DELIVERY", default=_UNSET)
 
+# The platform id of the bot's OWN message that this inbound message replies to ("" when it replies
+# to nothing or to someone else). Bound per turn by ``bind_reply_to_own_id`` (gateway turn prepare),
+# so a plugin tool can resolve what was quoted (a captionless photo has no quote text) without the
+# model copying ids. In ``_VAR_MAP``: read with get_session_env, reset/cleared with the others.
+_SESSION_REPLY_TO_OWN_ID = ContextVar("HERMES_SESSION_REPLY_TO_OWN_ID", default=_UNSET)
+
 # Cron auto-delivery vars, set per-job in run_job() so concurrent jobs don't clobber.
 _CRON_AUTO_DELIVER_PLATFORM = ContextVar("HERMES_CRON_AUTO_DELIVER_PLATFORM", default=_UNSET)
 _CRON_AUTO_DELIVER_CHAT_ID = ContextVar("HERMES_CRON_AUTO_DELIVER_CHAT_ID", default=_UNSET)
@@ -62,7 +68,7 @@ _CRON_AUTO_DELIVER_THREAD_ID = ContextVar("HERMES_CRON_AUTO_DELIVER_THREAD_ID", 
 # Legacy env-var name -> ContextVar for get_session_env (_SESSION_ASYNC_DELIVERY deliberately
 # absent: it is a bool capability, read via async_delivery_supported).
 _VAR_MAP = {var.name: var for var in (
-    *_SESSION_VARS, _CRON_AUTO_DELIVER_PLATFORM, _CRON_AUTO_DELIVER_CHAT_ID,
+    *_SESSION_VARS, _SESSION_REPLY_TO_OWN_ID, _CRON_AUTO_DELIVER_PLATFORM, _CRON_AUTO_DELIVER_CHAT_ID,
     _CRON_AUTO_DELIVER_THREAD_ID,
 )}
 
@@ -165,11 +171,19 @@ def clear_session_vars(tokens: list) -> None:
     goes back to ``_UNSET``: a cleared context is default-supported, not opted-out.  Wake
     capability goes back to ``_UNSET`` too — but for the opposite reason: a cleared context has
     declared nothing, and an undeclared capability FAILS CLOSED (#98619)."""
-    for var in _SESSION_VARS:
+    for var in (*_SESSION_VARS, _SESSION_REPLY_TO_OWN_ID):
         var.set("")
     _SESSION_ASYNC_DELIVERY.set(_UNSET)
     _SESSION_HISTORY_DELIVERY.set(_UNSET)
     _runtime_cwd("clear_session_cwd")
+
+
+def bind_reply_to_own_id(event: Any) -> None:
+    """Bind ``HERMES_SESSION_REPLY_TO_OWN_ID`` for this turn from the inbound ``event``: its
+    ``reply_to_message_id`` when it replies to one of the bot's own messages, else ``""``."""
+    own = getattr(event, "reply_to_is_own_message", False) is True
+    reply_id = getattr(event, "reply_to_message_id", None) if own else None
+    _SESSION_REPLY_TO_OWN_ID.set(str(reply_id) if reply_id else "")
 
 
 def reset_session_vars() -> None:
