@@ -367,3 +367,63 @@ async def test_plugin_slash_command_receives_calling_session(monkeypatch):
 
     assert (handled, result) == (True, "ok")
     assert seen == [("details", source, "20261018_live", key, "telegram", "20261018_live")]
+
+
+# ---- HERMES_SESSION_REPLY_TO_OWN_ID (kMini: the family photo tools resolve a quoted captionless
+# photo from it; the quote text is empty for an image, so the id is the only pointer).
+
+def _reply_event(reply_to_message_id, own):
+    from gateway.platforms.event import MessageEvent
+    source = SessionSource(platform=Platform.WHATSAPP, chat_id="123-456@g.us", chat_type="group",
+                           user_id="1@s.whatsapp.net", user_name="Kahran", message_id="3BE03D626666EC5A2709")
+    return MessageEvent(text="where was this taken", source=source, message_id="3BE03D626666EC5A2709",
+                        reply_to_message_id=reply_to_message_id, reply_to_is_own_message=own)
+
+
+def test_bind_reply_to_own_id_only_for_replies_to_the_bot():
+    from gateway.session_context import bind_reply_to_own_id
+    bind_reply_to_own_id(_reply_event("3EB07A220021FA6A0B9FA2", True))
+    assert get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID") == "3EB07A220021FA6A0B9FA2"
+    bind_reply_to_own_id(_reply_event("3A821E2416780DAE9649", False))  # a relative's message
+    assert get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID") == ""
+    bind_reply_to_own_id(_reply_event(None, False))
+    assert get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID") == ""
+
+
+def test_reply_to_own_id_is_cleared_and_reset_with_the_session():
+    from gateway.session_context import bind_reply_to_own_id
+    bind_reply_to_own_id(_reply_event("3EB07A220021FA6A0B9FA2", True))
+    clear_session_vars(set_session_vars(platform="whatsapp"))
+    assert get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID", "fallback") == ""
+    bind_reply_to_own_id(_reply_event("3EB07A220021FA6A0B9FA2", True))
+    reset_session_vars()
+    assert get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID", "fallback") == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_turn_prepare_binds_reply_to_own_id_before_tools_run():
+    """The gateway turn binds the quoted own-message id where every tool of the turn can read it."""
+    from datetime import datetime
+    from unittest.mock import AsyncMock
+    from gateway.config import GatewayConfig
+    from gateway.session import SessionEntry
+
+    class _Bound(BaseException):
+        pass
+
+    event = _reply_event("3EB07A220021FA6A0B9FA2", True)
+    entry = SessionEntry(session_id="s", session_key="whatsapp:s",
+                         created_at=datetime(2026, 1, 1), updated_at=datetime(2026, 1, 1))
+    runner = object.__new__(GatewayRunner)
+    runner.config = GatewayConfig()
+    runner._hmwa_open_session = AsyncMock(return_value=(False, False))
+    seen = []
+
+    def set_env(context):
+        seen.append(get_session_env("HERMES_SESSION_REPLY_TO_OWN_ID"))
+        raise _Bound()
+
+    runner._set_session_env = set_env
+    with pytest.raises(_Bound):
+        await runner._hmwa_prepare_turn(event, event.source, entry, entry.session_key, "q", 1)
+    assert seen == ["3EB07A220021FA6A0B9FA2"]

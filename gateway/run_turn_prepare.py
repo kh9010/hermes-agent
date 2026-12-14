@@ -654,6 +654,8 @@ class GatewayTurnPrepareMixin:
         restore_gateway_yolo(session_key, session_entry.yolo)  # None: TurnRunner seeds the launch policy
         context = build_session_context(source, self.config, session_entry)
         # Session context variables for tools (task-local, concurrency-safe)
+        from gateway.session_context import bind_reply_to_own_id
+        bind_reply_to_own_id(event)  # which of OUR messages this one quotes (HERMES_SESSION_REPLY_TO_OWN_ID)
         _session_env_tokens = self._set_session_env(context)
         # Self-injected turns (internal=True) persist with a DB-only display_kind: timeline notices, not user bubbles.
         from gateway.response_filters import display_kind_for_event
